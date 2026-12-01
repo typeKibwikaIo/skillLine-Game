@@ -1,0 +1,141 @@
+<!doctype html><html><body><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+// Converts a Rocketbox FBX avatar into a GLB with locomotion/talk clips retargeted from the Mixamo X Bot.
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+const P = new URLSearchParams(location.search), name = P.get('n'), tint = P.get('tint');
+const MAP = {
+  Hips: 'Bip01_Pelvis', Spine: 'Bip01_Spine', Spine1: 'Bip01_Spine1', Spine2: 'Bip01_Spine2', Neck: 'Bip01_Neck', Head: 'Bip01_Head',
+  LeftShoulder: 'Bip01_L_Clavicle', LeftArm: 'Bip01_L_UpperArm', LeftForeArm: 'Bip01_L_Forearm', LeftHand: 'Bip01_L_Hand',
+  RightShoulder: 'Bip01_R_Clavicle', RightArm: 'Bip01_R_UpperArm', RightForeArm: 'Bip01_R_Forearm', RightHand: 'Bip01_R_Hand',
+  LeftUpLeg: 'Bip01_L_Thigh', LeftLeg: 'Bip01_L_Calf', LeftFoot: 'Bip01_L_Foot', LeftToeBase: 'Bip01_L_Toe0',
+  RightUpLeg: 'Bip01_R_Thigh', RightLeg: 'Bip01_R_Calf', RightFoot: 'Bip01_R_Foot', RightToeBase: 'Bip01_R_Toe0',
+};
+const log = m => { (window.LOG ||= []).push(m); };
+const fbxDir = '/tools/rbx/';
+const manager = new THREE.LoadingManager();
+manager.setURLModifier(u => { const b = u.split(/[\\/]/).pop(); if (/\.tga$/i.test(b)) return fbxDir + name + '/' + b.replace(/\.tga$/i, /opacity/.test(b) ? '.png' : '.jpg'); return u; });
+const texLoader = new THREE.TextureLoader(manager);
+manager.addHandler(/\.tga$/i, texLoader);
+const plainLoader = new THREE.TextureLoader();
+const loadTex = url => new Promise(res => plainLoader.load(url, t => res(t), undefined, e => { log('ERR ' + url + ' ' + (e && e.message || e)); res(null); }));
+
+const [fbx, xbot] = await Promise.all([
+  new Promise((r, j) => new FBXLoader(manager).load(fbxDir + name + '.fbx', r, undefined, j)),
+  new Promise((r, j) => new GLTFLoader().load(fbxDir + 'Xbot.glb', r, undefined, j)),
+]);
+// --- materials: rebuild as PBR with the colour maps that exist ---
+const files = await (await fetch(fbxDir + name + '/')).text();
+const avail = [...files.matchAll(/href="([^"]+\.(?:jpg|png))"/g)].map(m => decodeURIComponent(m[1]));
+let mesh = null;
+fbx.traverse(o => { if (o.isSkinnedMesh) mesh = o; });
+const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+const newMats = [];
+for (const m of mats) {
+  const key = m.name.replace(/^.*?_/, ''); // body, head, opacity, helmet, equipment...
+  const file = avail.find(f => f.includes('_' + key + '_color')) || avail.find(f => f.includes(key));
+  const map = file ? await loadTex(fbxDir + name + '/' + file) : null;
+  if (map) map.colorSpace = THREE.SRGBColorSpace;
+  const isHair = /opacity/.test(key) || /glasses/.test(key);
+  const nm = new THREE.MeshStandardMaterial({ name: m.name, map, roughness: isHair ? 0.7 : /head/.test(key) ? 0.62 : 0.85, metalness: 0,
+    transparent: false, alphaTest: isHair ? 0.45 : 0, side: isHair ? THREE.DoubleSide : THREE.FrontSide });
+  if (tint && /body|equipment|helmet/.test(key)) nm.color.set(tint);
+  newMats.push(nm);
+  log(`${m.name} -> ${file || 'none'} ${map ? 'loaded ' + map.image.width : 'NULL'}`);
+}
+mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
+// --- scale cm -> m, stand at origin ---
+fbx.scale.setScalar(0.01);
+fbx.updateMatrixWorld(true);
+
+// --- retarget ---
+const bone = (root, n) => { let b = null; root.traverse(o => { if (o.name === n) b = o; }); return b; };
+const srcRoot = xbot.scene; srcRoot.updateMatrixWorld(true);
+const pairs = [];
+for (const [s, t] of Object.entries(MAP)) {
+  const sb = bone(srcRoot, 'mixamorig' + s) || bone(srcRoot, 'mixamorig:' + s), tb = bone(fbx, t);
+  if (sb && tb) pairs.push({ sb, tb, s, depth: 0 });
+}
+for (const p of pairs) { let d = 0, o = p.tb; while (o.parent) { d++; o = o.parent; } p.depth = d; }
+pairs.sort((a, b) => a.depth - b.depth);
+// facing of each rig (feet -> toes), used to align rotation spaces
+const facing = (root, foot, toe) => { const a = foot.getWorldPosition(new THREE.Vector3()), b = toe.getWorldPosition(new THREE.Vector3()); const v = b.sub(a); v.y = 0; return v.normalize(); };
+const sb2 = n => bone(srcRoot, 'mixamorig' + n) || bone(srcRoot, 'mixamorig:' + n);
+const sf = facing(srcRoot, sb2('LeftFoot'), sb2('LeftToeBase')).add(facing(srcRoot, sb2('RightFoot'), sb2('RightToeBase'))).normalize();
+const tf = facing(fbx, bone(fbx, 'Bip01_L_Foot'), bone(fbx, 'Bip01_L_Toe0')).add(facing(fbx, bone(fbx, 'Bip01_R_Foot'), bone(fbx, 'Bip01_R_Toe0'))).normalize();
+const R = new THREE.Quaternion().setFromUnitVectors(sf, tf), Ri = R.clone().invert();
+log('facing src ' + sf.toArray().map(v => v.toFixed(2)) + ' tgt ' + tf.toArray().map(v => v.toFixed(2)));
+// true bind-pose world rotations from the skins (node rest poses can differ from the bind pose)
+const bindQ = (root, b) => {
+  let sm = null; root.traverse(o => { if (o.isSkinnedMesh && o.skeleton.bones.includes(b)) sm = o; });
+  if (!sm) return b.getWorldQuaternion(new THREE.Quaternion());
+  const i = sm.skeleton.bones.indexOf(b);
+  const m = sm.bindMatrix.clone().multiply(sm.skeleton.boneInverses[i].clone().invert());
+  const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); m.decompose(pos, q, sc);
+  return q;
+};
+for (const p of pairs) { p.sBind = bindQ(srcRoot, p.sb); p.tBind = p.tb.getWorldQuaternion(new THREE.Quaternion()); p.tLocal = p.tb.quaternion.clone(); }
+// Rest-pose correction (target A-pose vs source T-pose): rotate each target bind so its bone points like the source's.
+const CHILD = { Hips: 'Spine', Spine: 'Spine1', Spine1: 'Spine2', Spine2: 'Neck', Neck: 'Head', LeftShoulder: 'LeftArm', LeftArm: 'LeftForeArm', LeftForeArm: 'LeftHand',
+  RightShoulder: 'RightArm', RightArm: 'RightForeArm', RightForeArm: 'RightHand', LeftUpLeg: 'LeftLeg', LeftLeg: 'LeftFoot', LeftFoot: 'LeftToeBase',
+  RightUpLeg: 'RightLeg', RightLeg: 'RightFoot', RightFoot: 'RightToeBase' };
+const PARENT = { LeftHand: 'LeftForeArm', RightHand: 'RightForeArm', Head: 'Neck', LeftToeBase: 'LeftFoot', RightToeBase: 'RightFoot' };
+const byS = Object.fromEntries(pairs.map(p => [p.s, p]));
+const wp = o => o.getWorldPosition(new THREE.Vector3());
+for (const p of pairs) {
+  const c = byS[CHILD[p.s]];
+  if (!c) continue;
+  const sd = wp(c.sb).sub(wp(p.sb)).normalize().applyQuaternion(R);
+  const td = wp(c.tb).sub(wp(p.tb)).normalize();
+  p.C = new THREE.Quaternion().setFromUnitVectors(td, sd);
+}
+for (const p of pairs) if (!p.C) p.C = (byS[PARENT[p.s]] && byS[PARENT[p.s]].C) ? byS[PARENT[p.s]].C.clone() : new THREE.Quaternion();
+for (const p of pairs) p.tBind = p.C.clone().multiply(p.tBind);
+log('arm correction deg ' + (2 * Math.acos(Math.min(1, Math.abs(byS.LeftArm.C.w))) * 57.3).toFixed(1));
+{ const a = pairs.find(p => p.s === 'LeftArm'); const dq = a.sb.getWorldQuaternion(new THREE.Quaternion()).angleTo(a.sBind); log('xbot rest-vs-bind arm angle ' + dq.toFixed(2)); }
+const hipS = pairs.find(p => p.s === 'Hips');
+const sHip0 = hipS.sb.getWorldPosition(new THREE.Vector3()), tHip0 = hipS.tb.getWorldPosition(new THREE.Vector3());
+const ratio = tHip0.y / sHip0.y;
+const tHipLocal0 = hipS.tb.position.clone();
+
+function bake(clip, outName, fps = 30) {
+  const mixer = new THREE.AnimationMixer(srcRoot); const act = mixer.clipAction(clip); act.play();
+  const n = Math.max(2, Math.round(clip.duration * fps) + 1);
+  const times = [], qv = pairs.map(() => []), pv = [];
+  const q = new THREE.Quaternion(), d = new THREE.Quaternion(), pw = new THREE.Quaternion(), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const t = Math.min(clip.duration, i / fps); times.push(t);
+    mixer.setTime(t); srcRoot.updateMatrixWorld(true);
+    pairs.forEach((p, k) => {
+      p.sb.getWorldQuaternion(q);
+      d.copy(q).multiply(p.sBind.clone().invert());          // world delta from bind (source space)
+      d.premultiply(R).multiply(Ri);                           // into target facing
+      const want = d.multiply(p.tBind);
+      p.tb.parent.getWorldQuaternion(pw);
+      p.tb.quaternion.copy(pw.invert().multiply(want));
+      p.tb.updateMatrixWorld(true);
+      qv[k].push(...p.tb.quaternion.toArray());
+    });
+    // pelvis bob
+    hipS.sb.getWorldPosition(v); const dy = (v.y - sHip0.y) * ratio;
+    const w = tHip0.clone(); w.y += dy;
+    hipS.tb.parent.worldToLocal(w); pv.push(w.x, w.y, w.z);
+  }
+  pairs.forEach(p => { p.tb.quaternion.copy(p.tLocal); }); hipS.tb.position.copy(tHipLocal0); fbx.updateMatrixWorld(true);
+  const tracks = pairs.map((p, k) => new THREE.QuaternionKeyframeTrack(p.tb.name + '.quaternion', times, qv[k]));
+  tracks.push(new THREE.VectorKeyframeTrack(hipS.tb.name + '.position', times, pv));
+  return new THREE.AnimationClip(outName, clip.duration, tracks);
+}
+const src = n => xbot.animations.find(a => a.name === n);
+const clips = [bake(src('idle'), 'idle'), bake(src('walk'), 'walk'), bake(src('run'), 'run'), bake(src('agree'), 'talk'), bake(src('headShake'), 'talk2')];
+fbx.animations = [];
+// drop the FBX root animation, export
+const scene = new THREE.Scene(); scene.add(fbx);
+const glb = await new GLTFExporter().parseAsync(scene, { binary: true, animations: clips, onlyVisible: true });
+const bytes = new Uint8Array(glb);
+let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+window.RESULT = { b64: btoa(s), log: window.LOG };
+</script></body></html>

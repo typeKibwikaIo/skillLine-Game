@@ -1,0 +1,22 @@
+<!doctype html><html><body><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+const name = new URLSearchParams(location.search).get('n') || 'Male_Adult_01';
+const manager = new THREE.LoadingManager();
+manager.setURLModifier(u => { const b = u.split(/[\\/]/).pop(); if (/\.tga$/i.test(b)) return '/tools/rb/' + b.replace(/\.tga$/i, /opacity/.test(b) ? '.png' : '.jpg'); return u; });
+manager.addHandler(/\.tga$/i, new THREE.TextureLoader(manager));
+new FBXLoader(manager).load('/tools/rb/' + name + '.fbx', obj => {
+  const out = { meshes: [], bones: [], mats: [] };
+  obj.traverse(o => {
+    if (o.isMesh) out.meshes.push([o.name, o.geometry.attributes.position.count, (Array.isArray(o.material) ? o.material : [o.material]).map(m => m.name + ':' + (m.map && m.map.image ? 'map' : '-') + (m.alphaMap ? '+alpha' : '') + (m.transparent ? '+T' : '')).join(',')]);
+    if (o.isBone) out.bones.push(o.name);
+  });
+  obj.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(obj); out.box = [b.min.toArray().map(v=>v.toFixed(1)), b.max.toArray().map(v=>v.toFixed(1))];
+  const v = new THREE.Vector3(); const L = obj.getObjectByName('Bip01 L UpperArm'), F = obj.getObjectByName('Bip01 L Forearm');
+  if (L && F) { const a = L.getWorldPosition(new THREE.Vector3()), c = F.getWorldPosition(new THREE.Vector3()); out.armDir = c.sub(a).normalize().toArray().map(x=>x.toFixed(2)); }
+  out.anims = obj.animations.map(a => a.name + ':' + a.duration.toFixed(2));
+  window.RESULT = out;
+}, undefined, e => { window.RESULT = { error: String(e) }; });
+</script></body></html>

@@ -1,0 +1,8 @@
+{
+  "appId": "com.mwenze.silkline",
+  "appName": "Silkline",
+  "webDir": "www",
+  "backgroundColor": "#0b0d16",
+  "android": { "backgroundColor": "#0b0d16" },
+  "ios": { "backgroundColor": "#0b0d16", "contentInset": "never" }
+}

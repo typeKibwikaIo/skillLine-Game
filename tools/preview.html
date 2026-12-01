@@ -1,0 +1,23 @@
+<!doctype html><html><body style="margin:0"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+const P = new URLSearchParams(location.search);
+const names = P.get('n').split(','), clip = P.get('clip') || 'walk', t = +(P.get('t') || 0.3);
+const R = new THREE.WebGLRenderer({ antialias: true }); R.setSize(innerWidth, innerHeight); document.body.appendChild(R.domElement);
+R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping;
+const S = new THREE.Scene(); S.background = new THREE.Color(0x30343c);
+S.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2.2)); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(2, 4, 5); S.add(d);
+const C = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 100);
+const side = P.get('side') === '1';
+const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder); let x = -(names.length - 1) * 0.45;
+for (const n of names) {
+  const g = await loader.loadAsync('/rbglb/' + n + '.glb');
+  const m = new THREE.AnimationMixer(g.scene); const a = g.animations.find(c => c.name === clip);
+  if (a) { m.clipAction(a).play(); m.setTime(t); }
+  g.scene.position.x = x; x += 0.9; S.add(g.scene);
+}
+const zoom = P.get("zoom") === "1"; if (zoom) { C.fov = 8; C.updateProjectionMatrix(); const zx = -(names.length - 1) * 0.45 + (+(P.get('zi') || 0)) * 0.9; C.position.set(zx + 0.6, 1.66, 4.0); C.lookAt(zx, 1.62, 0); } else { C.position.set(side ? 5 : 0, 1.0, side ? 0 : 5.2); C.lookAt(0, 0.9, 0); }
+R.render(S, C); window.DONE = true;
+</script></body></html>

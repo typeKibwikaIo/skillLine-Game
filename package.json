@@ -1,0 +1,25 @@
+{
+  "name": "silkline-night-shift",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Silkline: Night Shift — a 3D third-person web-swinging action game in JavaScript (Three.js).",
+  "scripts": {
+    "start": "npx --yes http-server www -p 8123 -c-1",
+    "test": "node test/playthrough.mjs",
+    "test:mechanics": "node test/sim.mjs && node test/swing.mjs && node test/boss.mjs && node test/mobile.mjs",
+    "cap:sync": "npx cap sync",
+    "android": "npx cap add android && npx cap sync android && npx cap open android",
+    "ios": "npx cap add ios && npx cap sync ios && npx cap open ios"
+  }, 
+  "dependencies": {
+    "@capacitor/core": "^6.1.2",
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2",
+    "@capacitor/ios": "^6.1.2",
+    "playwright": "1.49.1"
+  }
+}
